@@ -43,7 +43,7 @@ class RoboCarError(Exception):
 
     def _generate_error_id(self) -> str:
         """Generate unique error ID using context and timestamp"""
-        unique_str = f"{self.timestamp}{self.error_type.value}{json.dumps(self.context)}"
+        unique_str = f"{self.timestamp}{self.error_type.value}{json.dumps(self.context, default=str)}"
         return hashlib.sha256(unique_str.encode()).hexdigest()[:12]
 
     def _generate_forensic_hash(self) -> str:
@@ -55,7 +55,7 @@ class RoboCarError(Exception):
             "context": self.context,
             "component": self.component
         }
-        return hashlib.sha3_256(json.dumps(data).encode()).hexdigest()
+        return hashlib.sha3_256(json.dumps(data, default=str).encode()).hexdigest()
 
     def to_audit_dict(self) -> Dict[str, Any]:
         """Structured representation for logging and auditing"""
@@ -77,7 +77,7 @@ class HardwareError(RoboCarError):
     def __init__(self, device: str, operation: str, error_details: str):
         super().__init__(
             error_type=RoboCarErrorType.HARDWARE_FAILURE,
-            message=f"Hardware failure in {device} during {operation}",
+            message=f"Hardware failure in {device} during {operation}: {error_details}",
             severity="critical",
             context={
                 "device": device,
@@ -250,7 +250,7 @@ class ConfigurationError(RoboCarError):
     def __init__(self, parameter: str, value: Any, valid_range: tuple):
         super().__init__(
             error_type=RoboCarErrorType.CONFIG_ERROR,
-            message=f"Invalid config: {parameter}={value}",
+            message=f"Invalid config: {parameter}={value!r} (expected {valid_range[0]} .. {valid_range[1]})",
             severity="medium",
             context={
                 "parameter": parameter,

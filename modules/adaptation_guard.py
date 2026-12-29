@@ -31,7 +31,7 @@ import uuid
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, Mapping, MutableMapping, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 
 class AdaptationStatus(str, Enum):
@@ -217,7 +217,7 @@ class AdaptationGuard:
                 "parameter": proposal.parameter,
                 "current_value": proposal.current_value,
                 "proposed_value": proposal.proposed_value,
-                "delta": proposal.proposed_value - proposal.current_value,
+                "delta": round(proposal.proposed_value - proposal.current_value, 6),     # 0.4600000000000001 reads as a card number to the text guard
                 "source": proposal.source,
             },
             {

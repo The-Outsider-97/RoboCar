@@ -12,11 +12,10 @@ from __future__ import annotations
 
 import math
 import threading
-import time
 
 from dataclasses import asdict, dataclass
 from enum import Enum
-from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 class WatchdogSeverity(str, Enum):
@@ -191,37 +190,6 @@ class VehicleWatchdog:
                 self._critical_reports += 1
             self._last_report = report
         return report
-
-    @staticmethod
-    def enforce(
-        report: WatchdogReport,
-        *,
-        stop_callback: Callable[[], Any],
-        event_callback: Optional[Callable[[WatchdogEvent], Any]] = None,
-        recovery_callback: Optional[Callable[[WatchdogReport], Any]] = None,
-    ) -> bool:
-        """Apply the required ordering: STOP -> record -> recovery.
-
-        Returns ``True`` if a critical report caused a stop.
-        """
-
-        if not report.requires_stop:
-            if event_callback is not None:
-                for event in report.events:
-                    event_callback(event)
-            return False
-
-        # Hard boundary first.  Never invoke HandlerAgent/reasoning before this.
-        stop_callback()
-
-        if event_callback is not None:
-            for event in report.events:
-                event_callback(event)
-
-        if recovery_callback is not None:
-            recovery_callback(report)
-
-        return True
 
     def health(self) -> Dict[str, Any]:
         with self._lock:

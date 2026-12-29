@@ -36,7 +36,7 @@ from collections import deque
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Deque, Dict, Iterable, Mapping, Optional, Protocol, Sequence, Tuple
+from typing import Any, Deque, Dict, Mapping, Optional, Protocol, Tuple
 
 
 def _finite(value: Any, name: str) -> float:

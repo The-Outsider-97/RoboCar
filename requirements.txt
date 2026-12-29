@@ -1,4 +1,10 @@
-smbus
-pyserial
-pigpio
-utime
+# RoboCar runs in SLAI's Python environment. These are the packages it needs itself; the agents bring their own (SLAI's requirements).
+numpy>=1.26
+PyYAML>=6.0
+scipy>=1.11
+psutil>=5.9
+pyserial>=3.5
+smbus2>=0.4
+gpiozero>=2.0; sys_platform == "linux"
+lgpio>=0.2; sys_platform == "linux"
+# optional devices, only when their status in configs/hardware.yaml is confirmed: spidev (nrf24), pigpio (nrf24, fan)

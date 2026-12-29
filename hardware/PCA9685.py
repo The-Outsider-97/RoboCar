@@ -24,11 +24,28 @@ from __future__ import division
 import math
 import time
 
-from ..modules.machine import Pin, I2C
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
 logger = get_logger("PCA9685")
 printer = PrettyPrinter()
+
+
+class LinuxI2C(object):
+    """The two register calls this driver needs, on /dev/i2c-N. A missing bus or chip is an error, never a simulation."""
+
+    def __init__(self, bus):
+        from smbus2 import SMBus  # type: ignore
+
+        self._bus = SMBus(bus)
+
+    def writeto_mem(self, address, register, data):
+        self._bus.write_i2c_block_data(address, register, list(data))
+
+    def readfrom_mem(self, address, register, count):
+        return bytes(self._bus.read_i2c_block_data(address, register, count))
+
+    def close(self):
+        self._bus.close()
 
 
 class PCA9685(object):
@@ -114,22 +131,17 @@ class PCA9685(object):
     SWRST_ADDRESS       = 0x00
     SWRST_COMMAND       = 0x06
 
-    def __init__(self, i2c_bus=1, address=0x40, sda_pin=2, scl_pin=3, freq=50, i2c=None):
+    def __init__(self, i2c_bus=1, address=0x40, freq=50, i2c=None):
         """
         Initialize PCA9685
 
         Args:
             i2c_bus: I2C bus number (default 1 for Raspberry Pi)
             address: I2C address of PCA9685 (default 0x40)
-            sda_pin: SDA pin number (default GPIO2 for Pi 5)
-            scl_pin: SCL pin number (default GPIO3 for Pi 5)
             freq: PWM frequency in Hz (default 50 for servos)
             i2c: optional pre‑configured I2C instance (for testing / simulation)
         """
-        if i2c is None:
-            self.i2c = I2C(i2c_bus, sda=Pin(sda_pin), scl=Pin(scl_pin))
-        else:
-            self.i2c = i2c
+        self.i2c = LinuxI2C(i2c_bus) if i2c is None else i2c
         self.address = address
         self.frequency = freq
 
@@ -142,31 +154,6 @@ class PCA9685(object):
         self.write_byte(self.MODE1, self.MODE1_RESTART | self.MODE1_AI)
         self.write_byte(self.MODE2, self.MODE2_OUTDRV)
         time.sleep(0.01)
-
-    @classmethod
-    def software_reset(cls, i2c_bus=1, sda_pin=2, scl_pin=3):
-        """
-        Sends a software reset (SWRST) command to all PCA9685 devices on the bus.
-        This resets all PCA9685 devices to their power-on state.
-        
-        Args:
-            i2c_bus: I2C bus number (default 1 for Raspberry Pi)
-            sda_pin: SDA pin number (default GPIO2 for Pi 5)
-            scl_pin: SCL pin number (default GPIO3 for Pi 5)
-        """
-        try:
-            # Create temporary I2C connection
-            i2c = I2C(i2c_bus, sda=Pin(sda_pin), scl=Pin(scl_pin))
-            
-            # Send software reset command to general call address
-            i2c.writeto(cls.SWRST_ADDRESS, bytes([cls.SWRST_COMMAND]))
-            
-            # Wait for devices to reset
-            time.sleep(0.01)
-            print("Software reset command sent to all PCA9685 devices")
-            
-        except Exception as e:
-            print(f"Software reset failed: {e}")
 
     def sleep(self):
         """Put PCA9685 to sleep (oscillator off)"""
@@ -247,10 +234,8 @@ class PCA9685(object):
             on_l, on_h = on & 0xFF, (on >> 8) & 0x0F
             off_l, off_h = off & 0xFF, (off >> 8) & 0x0F
 
-        self.write_byte(base, on_l)
-        self.write_byte(base + 1, on_h)
-        self.write_byte(base + 2, off_l)
-        self.write_byte(base + 3, off_h)
+        # One auto-increment transfer: with four separate writes a pulse of mixed old and new bytes could reach the ESC in between.
+        self.i2c.writeto_mem(self.address, base, bytes([on_l, on_h, off_l, off_h]))
         
     def set_pulse_width(self, channel, pulse_width_us):
         """
@@ -579,97 +564,13 @@ class PCA9685(object):
     def read_byte(self, reg):
         """Read byte from register"""
         return self.i2c.readfrom_mem(self.address, reg, 1)[0]
-        
-    def write_word(self, reg, value):
-        """Write word (2 bytes) to register"""
-        data = bytes([value & 0xFF, (value >> 8) & 0xFF])
-        self.i2c.writeto_mem(self.address, reg, data)
-        
-    def read_word(self, reg):
-        """Read word (2 bytes) from register"""
-        data = self.i2c.readfrom_mem(self.address, reg, 2)
-        return data[0] | (data[1] << 8)
+
+    def close(self):
+        close = getattr(self.i2c, "close", None)
+        if callable(close):
+            close()
 
 
 __all__ = [
     "PCA9685",
 ]
-
-
-if __name__ == "__main__":
-    print("\n=== Running PCA9685 Hardware Test ===\n")
-    printer.status("TEST", "Starting PCA9685 channel-allocation test", "info")
-
-    pwm = None
-    test_succeeded = False
-    try:
-        pwm = PCA9685(
-            i2c_bus=1,
-            address=0x40,
-            sda_pin=2,
-            scl_pin=3,
-            freq=50,
-        )
-
-        # Safety first: the test never commands non-zero motor throttle.
-        pwm.set_motor_speed(PCA9685.ESC_CHANNEL, 0)
-        printer.status(
-            "TEST",
-            "ESC neutral confirmed on board channel 1 (index 0)",
-            "info",
-        )
-
-        pwm.set_servo_angle(PCA9685.STEERING_CHANNEL, 90)
-        printer.status(
-            "TEST",
-            "Steering centered on board channel 2 (index 1)",
-            "info",
-        )
-
-        # Each color produces three complete pulses in one second: 3 pulses/s.
-        for level, color in PCA9685.SEVERITY_LEVEL_COLORS.items():
-            channel = PCA9685.SEVERITY_LED_CHANNELS[color]
-            printer.status(
-                "TEST",
-                "Level %d / %s LED: board channel %d (index %d), 3 pulses/s"
-                % (level, color.capitalize(), channel + 1, channel),
-                "info",
-            )
-            pwm.blink_severity_level(
-                level,
-                pulses=3,
-                rate_hz=PCA9685.DEFAULT_SEVERITY_RATE_HZ,
-                brightness=100,
-            )
-
-        test_succeeded = True
-        printer.status("TEST", "PCA9685 channel test completed", "success")
-
-    except Exception as exc:
-        printer.status(
-            "TEST",
-            "PCA9685 hardware test failed: %s: %s"
-            % (type(exc).__name__, exc),
-            "error",
-        )
-        raise
-
-    finally:
-        if pwm is not None:
-            # Leave the car in a deterministic safe state even when the test is
-            # interrupted: motor neutral, steering centered, severity LEDs off.
-            try:
-                pwm.set_motor_speed(PCA9685.ESC_CHANNEL, 0)
-            except Exception as exc:
-                printer.status("TEST", "ESC cleanup failed: %s" % exc, "error")
-            try:
-                pwm.set_servo_angle(PCA9685.STEERING_CHANNEL, 90)
-            except Exception as exc:
-                printer.status("TEST", "Steering cleanup failed: %s" % exc, "error")
-            try:
-                pwm.clear_severity_leds()
-            except Exception as exc:
-                printer.status("TEST", "LED cleanup failed: %s" % exc, "error")
-
-    if test_succeeded:
-        print("\n=== Test ran successfully ===\n")

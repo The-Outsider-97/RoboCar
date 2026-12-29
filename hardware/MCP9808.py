@@ -5,25 +5,8 @@ Based on the Seeed Studio Arduino library
 Adapted for Raspberry Pi with smbus2
 """
 
-import platform
-import time
 
-if platform.system() == 'Windows':
-    # Mock implementation for Windows
-    class SMBusMock:
-        def __init__(self, bus):
-            self.bus = bus
-        def write_byte_data(self, addr, reg, val):
-            pass
-        def read_byte_data(self, addr, reg):
-            return 0x68  # WHO_AM_I response
-        def read_i2c_block_data(self, addr, reg, length):
-            return [0] * length
-        # Add any other methods you use
-
-    smbus = type('smbus', (), {'SMBus': SMBusMock})()
-else:
-    from smbus2 import SMBus # type: ignore
+from smbus2 import SMBus # type: ignore
 
 class MCP9808:
     # Register addresses
@@ -50,7 +33,7 @@ class MCP9808:
         :param i2c_bus: I2C bus number (default: 1 for Raspberry Pi)
         """
         self._iic_addr = i2c_addr
-        self.bus = smbus.SMBus(i2c_bus) # type: ignore
+        self.bus = SMBus(i2c_bus) # type: ignore
     
     def set_config(self, cfg):
         """
@@ -198,4 +181,4 @@ if __name__ == "__main__":
         raw_temp = sensor.read_temp_reg()
         print(f"Raw temperature value: 0x{raw_temp:04X}")
     else:
-        print("Failed to initialize sensor")
+        print("Failed to initialize sensor")

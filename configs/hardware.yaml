@@ -1,0 +1,75 @@
+# RoboCar wiring: the ONLY place where pins, addresses and channels are written down.
+# The host, the Pico firmware (firmware/pico/rc_pins.py is generated from this file) and the documentation all use it.
+# After a change run:   python -m applications.RoboCar --check          (pin, bus, address and driver conflicts)
+#                       python -m applications.RoboCar --export-firmware <folder>
+#
+# status:  confirmed    stated by the owner
+#          repository   taken from earlier RoboCar code, not yet checked against the vehicle
+#          unconfirmed  sources disagree or nobody has checked; never treated as working
+#          absent       not on the vehicle
+schema: robocar.hardware.v1
+
+link:
+  # How the Pico talks to the Pi while the L76K GNSS board is stacked on it. Both use UART0 (GP0/GP1) as shipped, and then the L76K TXD
+  # and the Pi's GPIO14 TXD drive the same wire (GP1). See docs/HARDWARE.md, "The GP0/GP1 conflict".
+  #   uart0_shared   wiring as it is today. The Pi's TXD is released (high impedance), so GNSS and telemetry both work, but the Pi cannot
+  #                  send anything: lights follow the Pico's local rule.
+  #   usb            USB cable between Pico and Pi carries both directions; UART0 belongs to the GNSS. The Pi's TXD is released too.
+  #   gnss_uart1     L76K jumpers H1/H2 moved to position B: GNSS on GP4/GP5, full duplex to the Pi on GP0/GP1. Needs GP4/GP5 free.
+  #   gnss_isolated  L76K removed or its UART disconnected: full duplex to the Pi, no GNSS.
+  profile: uart0_shared
+  baud: 115200
+  uart_device: /dev/ttyAMA0      # Pi 5: UART0 on GPIO14/15 (dtparam=uart0=on). /dev/serial0 is the debug connector, not these pins.
+  usb_device: auto
+
+pico:
+  board: Raspberry Pi Pico H (RP2040), above Waveshare Pico-GPS-L76K, above Grove Shield for Pi Pico v1.0
+  # name: [GPIO, header pin]
+  link_tx: {gpio: 0, pin: 1, status: confirmed, note: to Pi 5 GPIO15 (pin 10)}
+  link_rx: {gpio: 1, pin: 2, status: confirmed, note: from Pi 5 GPIO14 (pin 8)}
+  led_front_yellow: {gpio: 2, pin: 4, status: confirmed, note: ground on pin 8}
+  i2c0_sda: {gpio: 8, pin: 11, status: unconfirmed, note: Grove port I2C0 is GP8/GP9 on the v1.0 schematic; earlier documents say GP4/GP5}
+  i2c0_scl: {gpio: 9, pin: 12, status: unconfirmed, note: the firmware probes both pairs and reports the one that answers}
+  i2c1_sda: {gpio: 6, pin: 9, status: repository}
+  i2c1_scl: {gpio: 7, pin: 10, status: repository}
+  sonar_front_trig: {gpio: 10, pin: 14, status: repository}
+  sonar_front_echo: {gpio: 11, pin: 15, status: repository}
+  hall: {gpio: 13, pin: 17, status: repository, note: 3V3 pin 36 and GND pin 38; pin 37 is 3V3_EN and not a supply}
+  sonar_rear_trig: {gpio: 14, pin: 19, status: repository}
+  sonar_rear_echo: {gpio: 15, pin: 20, status: repository}
+  led_white: {gpio: 16, pin: 21, status: confirmed, note: Grove D16}
+  imu_int: {gpio: 17, pin: 22, status: confirmed, note: also the second signal of Grove port D16}
+  led_red: {gpio: 18, pin: 24, status: confirmed, note: Grove D18}
+  led_rear_yellow: {gpio: 22, pin: 29, status: confirmed, note: ground on pin 8}
+  # The repository and an earlier owner note give these two the other way round. Driving XSHUT onto GPIO1 would short two outputs, so the
+  # firmware leaves both pins as inputs until the status is confirmed; the sensor then runs from its own XSHUT pull-up.
+  tof_gpio1: {gpio: 26, pin: 31, status: unconfirmed}
+  tof_xshut: {gpio: 27, pin: 32, status: unconfirmed}
+
+pi5:
+  link_rx: {gpio: 15, pin: 10, status: confirmed}
+  link_tx: {gpio: 14, pin: 8, status: confirmed}
+  i2c1_sda: {gpio: 2, pin: 3, status: repository}
+  i2c1_scl: {gpio: 3, pin: 5, status: repository}
+  e_stop: {gpio: 23, pin: 16, status: unconfirmed}
+
+devices:
+  imu: {model: MPU6050, status: confirmed, bus: pico.i2c0, address: 0x68, note: AD0 to GND pin 3}
+  magnetometer: {model: TLV493D, status: confirmed, bus: pico.i2c0, address: 0x5E, via: imu, note: on XDA/XCL; 3V3 from Pi pin 17 and GND pin 34}
+  tof: {model: VL53L0X, status: repository, bus: pico.i2c1, address: 0x29}
+  sonar_front: {model: HC-SR04P, status: repository, supply_v: 3.3}
+  sonar_rear: {model: HC-SR04P, status: repository, supply_v: 3.3}
+  wheel_hall: {model: digital Hall sensor, status: repository}
+  gnss: {model: Quectel L76K on Waveshare Pico-GPS-L76K, status: confirmed}
+  pwm: {model: PCA9685, status: repository, bus: pi5.i2c1, address: 0x40}
+  esc: {model: Hobbywing QuicRun 1060, status: repository, pwm_channel: 0, note: board channel 1; running mode of the ESC not confirmed}
+  steering_servo: {model: MG996R, status: repository, pwm_channel: 1, note: board channel 2}
+  severity_leds: {model: blue green yellow red, status: repository, pwm_channels: [4, 5, 6, 7], note: board channels 5-8}
+  camera: {model: OV5647, status: unconfirmed}
+  e_stop: {model: switch, status: unconfirmed, active_low: true}
+  battery_sense: {model: ADC divider, status: unconfirmed, note: the old GP26 assignment belongs to the ToF sensor; GP28 is the free ADC pin}
+  lidar: {model: YDLIDAR X4 Pro, status: absent, note: removed because of vehicle vibration}
+  as5600: {model: AS5600, status: unconfirmed}
+  mcp9808: {model: MCP9808, status: unconfirmed}
+  nrf24: {model: nRF24L01+, status: unconfirmed}
+  ssd1306: {model: SSD1306, status: unconfirmed}

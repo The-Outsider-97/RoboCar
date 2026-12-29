@@ -1,72 +1,110 @@
-main: {}
+# RoboCar behaviour. Pins, addresses and channels are in hardware.yaml.
+# A value of null means "not measured on this vehicle yet". Physical route driving refuses to start while a safety value is null
+# (docs/CALIBRATION.md says how to measure each one). Simulation uses the values under `simulation` instead and never these.
 
-encoder:
-  ppr: 20
-  wheel_d: 0.065
-  gear_ratio: 1.0
-  alpha: 0.4
+vehicle:
+  wheelbase_m: 0.22
+  max_steer_rad: 0.6               # at steering command +-1
+  wheel_diameter_m: 0.065
+  ticks_per_rev: 20                # Hall ticks per wheel revolution
+  gear_ratio: 1.0                  # sensor-shaft revolutions per wheel revolution
+  front_overhang_m: 0.10           # rear axle + wheelbase + this = front bumper; the front sensors sit there
+  width_m: 0.20
 
 motion:
   pwm_freq_hz: 50
-  throttle_channel: 0  # Physical PCA9685 channel 1: ESC
-  steer_channel: 1     # Physical PCA9685 channel 2: steering servo
   esc_min_us: 1000
   esc_max_us: 2000
   esc_neutral_us: 1500
   servo_min_us: 1000
   servo_max_us: 2000
   servo_center_us: 1500
-  servo_max_angle_rad: 0.6
+  steering_inverted: false
+  # Below neutral the QuicRun 1060 brakes or reverses, depending on its running mode. Nothing below neutral is sent until that is known.
+  reverse_enabled: false
 
-speed:
+speed:                             # throttle = feedforward * v + PI on the speed error
+  feedforward: 0.0                 # throttle per m/s; from calibration
   kp: 1.2
   ki: 0.4
-  kd: 0.05
-  u_min: -1.0
-  u_max: 1.0
+  max_throttle: 0.5
+  dead_band: 0.03                  # throttle at which the motor just does not pull yet; from calibration
 
-hardware:
-  pwm_driver: "PCA9685"
-  pwm_freq_hz: 50
-  steer_channel: 1
-  throttle_channel: 0
-  esc_type: "Hobbywing_Quicrun_1060"
-  esc_min_us: 1000
-  esc_max_us: 2000
-  esc_neutral_us: 1500
-  servo_min_us: 1000
-  servo_max_us: 2000
-  servo_center_us: 1500
-  servo_max_angle_rad: 0.6
-  lidar:
-    model: "YDLIDAR_X4Pro"
-    port: "/dev/ttyUSB0"
-    baud: 128000
-  camera:
-    model: "OV5647"
-    resolution: [1280,720]
-    fps: 30
-    libcamera: true
-  encoder:
-    source: "ticks_shared_memory_or_serial"
-    pulses_per_rev: 20
-    wheel_diameter_m: 0.065
-    gear_ratio: 1.0
-  pico_serial:
-    port: "/dev/ttyACM0"
-    baud: 115200
-  e_stop_gpio:
-    pin: 23
-    active_low: true
+control:
+  rate_hz: 50
+  lookahead_m: 0.35                # at standstill; grows with speed by lookahead_time_s
+  lookahead_time_s: 0.2
+  goal_tolerance_m: 0.10
+  max_lateral_accel_mps2: 1.5      # slows the car down before bends
 
-power:
+safety:
+  calibrated: false                # set to true only after every value below has been measured on this vehicle
+  max_speed_mps: null
+  stop_margin_m: null              # distance to an obstacle at which the car must stand still
+  max_deceleration_mps2: null      # measured on the driving surface with throttle at neutral
+  reaction_time_s: null            # measured from obstacle to first deceleration
+  range_max_age_s: 0.25            # older range readings do not count
+  single_front_sensor_speed_mps: 0.15   # limit while only one of the two front sensors works
+  blocked_timeout_s: 3.0           # standing in front of an obstacle this long ends the segment, so a new route can be planned
+  manual_max_throttle: 0.20        # bounded single pulses for bench work, allowed before calibration
+  manual_max_duration_s: 1.0
+  require_e_stop_input: true       # physical route driving needs a working, confirmed emergency-stop input
+
+watchdog:
+  sensor_frame_timeout_s: 0.25
+  pico_heartbeat_timeout_s: 2.0
+  control_cycle_deadline_s: 0.10
+  startup_grace_s: 8.0             # the Pico may still be starting (GNSS speed change, sensor initialisation)
+
+localization:
+  gyro_noise_rad_s: 0.02
+  wheel_slip_fraction: 0.05
+  wheel_scale_sigma: 0.03          # how wrong wheel_diameter_m may be (1 sigma, relative); magnets and GNSS then correct it while driving
+  gnss_uere_m: 3.0                 # one-sigma position error per unit of HDOP
+  gnss_max_hdop: 3.0
+  gnss_alignment_baseline_m: 8.0   # distance driven before GNSS can fix the heading of the local frame
+  pose_tolerance_m: 0.30           # pose confidence is the probability that the position error is below this
+  magnetic_marker_ut: 1500         # change of field that counts as passing a floor magnet
+  magnetic_markers: []             # [[x_m, y_m], ...] magnets at known places in the local frame
+
+mapping:
+  size_m: 12.0
+  resolution_m: 0.05
+  inflation_m: 0.18                # half the car's width plus clearance
+
+power:                             # only used when a battery measurement is fitted
   v_warn: 7.4
-  v_cutback: 7.0
   v_critical: 6.6
 
-robocar:
-  lookahead: 0.5
-  wheelbase: 0.22
-  cache_ttl_s: 900
-  inflation_radius_m: 0.25
-  mem_file: "robot_memory.pkl"
+lighting:
+  obstacle_start_m: 0.50
+  obstacle_full_rate_m: 0.05
+  obstacle_slow_hz: [2.0, 3.0]
+  obstacle_fast_hz: [6.0, 9.0]
+  turn_activation_m: 1.0
+  turn_blink_hz: 1.0
+  parking_pulse_hz: 1.0
+  parking_duration_s: 20.0
+
+kpi:
+  near_miss_distance_m: null
+
+mission:
+  max_replans: 4
+  rehearsal_samples: 20            # simulated runs of a route before it is driven
+  min_confidence: 0.7              # share of rehearsals that must reach the goal without contact
+  max_segment_s: 40.0              # inside SLAI's 45 s limit for one autonomy cycle
+
+adaptation:
+  rules: {}                        # empty: nothing may be adapted on the vehicle. See simulation.adaptation for the form.
+
+simulation:                        # the simulated car. Its calibration describes the simulator, not your vehicle.
+  safety: {calibrated: true, max_speed_mps: 0.6, stop_margin_m: 0.15, max_deceleration_mps2: 1.2, reaction_time_s: 0.12}
+  speed: {feedforward: 0.40}
+  kpi: {near_miss_distance_m: 0.10}
+  adaptation:
+    rules:
+      speed.feedforward: {minimum: 0.0, maximum: 1.0, max_delta_per_proposal: 0.5, max_change_per_second: 1.0, minimum_samples: 200, minimum_confidence: 0.8}
+      speed.kp: {minimum: 0.2, maximum: 2.5, max_delta_per_proposal: 0.8, max_change_per_second: 1.0, minimum_samples: 200, minimum_confidence: 0.8}
+      speed.ki: {minimum: 0.0, maximum: 2.0, max_delta_per_proposal: 0.8, max_change_per_second: 1.0, minimum_samples: 200, minimum_confidence: 0.8}
+      control.lookahead_m: {minimum: 0.2, maximum: 0.6, max_delta_per_proposal: 0.2, max_change_per_second: 1.0, minimum_samples: 200, minimum_confidence: 0.8}

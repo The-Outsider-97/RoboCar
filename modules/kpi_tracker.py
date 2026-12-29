@@ -12,10 +12,9 @@ import threading
 import time
 
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, Optional
 
-from .trajectory_control import *
-from .world_model import *
+from .world_model import PoseState
 
 
 def _finite_optional(value: Any) -> Optional[float]:
@@ -41,13 +40,8 @@ class KPISnapshot:
     route_cross_track_error_m: Optional[float]
     route_cross_track_error_mean_m: Optional[float]
     route_cross_track_error_max_m: Optional[float]
-    heading_error_rad: Optional[float]
-    heading_error_abs_mean_rad: Optional[float]
-    heading_error_abs_max_rad: Optional[float]
-
     sensor_health_score: Optional[float]
     sensor_availability_ratio: Optional[float]
-    gnss_availability_ratio: Optional[float]
 
     intervention_count: int
     autonomous_cycles: int
@@ -129,16 +123,9 @@ class VehicleKPITracker:
             self._cross_track_count = 0
             self._cross_track_max: Optional[float] = None
 
-            self._heading_latest: Optional[float] = None
-            self._heading_abs_sum = 0.0
-            self._heading_count = 0
-            self._heading_abs_max: Optional[float] = None
-
             self._sensor_health_latest: Optional[float] = None
             self._sensor_available_sum = 0
             self._sensor_total_sum = 0
-            self._gnss_available = 0
-            self._gnss_samples = 0
 
             self._intervention_count = 0
             self._autonomous_cycles = 0
@@ -151,17 +138,14 @@ class VehicleKPITracker:
         self,
         *,
         pose: Optional[PoseState] = None,
-        path: Optional[Sequence[WaypointState]] = None,
-        target_heading_rad: Optional[float] = None,
+        route_offset_m: Optional[float] = None,
         front_obstacle_distance_m: Optional[float] = None,
         configured_stop_distance_m: Optional[float] = None,
         sensor_available: Optional[int] = None,
         sensor_total: Optional[int] = None,
         sensor_health_score: Optional[float] = None,
-        gnss_available: Optional[bool] = None,
         mode: Optional[str] = None,
-        control_loop_duration_s: Optional[float] = None,
-        control_loop_deadline_s: Optional[float] = None,
+        deadline_misses_total: Optional[int] = None,
         dropped_pico_frames_total: Optional[int] = None,
     ) -> KPISnapshot:
         """Consume one coherent vehicle observation and return a snapshot."""
@@ -201,25 +185,12 @@ class VehicleKPITracker:
             elif obstacle is None:
                 self._near_miss_active = False
 
-            if pose is not None and path:
-                cte = route_cross_track_error(pose, path)
-                if math.isfinite(cte):
-                    self._cross_track_latest = cte
-                    self._cross_track_sum += cte
-                    self._cross_track_count += 1
-                    self._cross_track_max = self._max_optional(
-                        self._cross_track_max, cte
-                    )
-
-            if pose is not None and target_heading_rad is not None:
-                error = wrap_angle_rad(float(target_heading_rad) - pose.yaw_rad)
-                absolute = abs(error)
-                self._heading_latest = error
-                self._heading_abs_sum += absolute
-                self._heading_count += 1
-                self._heading_abs_max = self._max_optional(
-                    self._heading_abs_max, absolute
-                )
+            cte = _finite_optional(route_offset_m)
+            if cte is not None:
+                self._cross_track_latest = cte
+                self._cross_track_sum += cte
+                self._cross_track_count += 1
+                self._cross_track_max = self._max_optional(self._cross_track_max, cte)
 
             if sensor_health_score is not None:
                 score = float(sensor_health_score)
@@ -232,22 +203,14 @@ class VehicleKPITracker:
                     self._sensor_available_sum += available
                     self._sensor_total_sum += total
 
-            if gnss_available is not None:
-                self._gnss_samples += 1
-                self._gnss_available += int(bool(gnss_available))
-
             normalized_mode = str(mode or "").strip().lower()
             if normalized_mode == "autonomous":
                 self._autonomous_cycles += 1
             elif normalized_mode == "manual":
                 self._manual_cycles += 1
 
-            if (
-                control_loop_duration_s is not None
-                and control_loop_deadline_s is not None
-                and float(control_loop_duration_s) > float(control_loop_deadline_s)
-            ):
-                self._control_loop_deadline_misses += 1
+            if deadline_misses_total is not None:
+                self._control_loop_deadline_misses = max(self._control_loop_deadline_misses, int(deadline_misses_total))
 
             if dropped_pico_frames_total is not None:
                 value = max(0, int(dropped_pico_frames_total))
@@ -267,12 +230,6 @@ class VehicleKPITracker:
         with self._lock:
             self._recovery_count += int(count)
 
-    def record_deadline_miss(self, *, count: int = 1) -> None:
-        if count < 1:
-            raise ValueError("count must be >= 1")
-        with self._lock:
-            self._control_loop_deadline_misses += int(count)
-
     def snapshot(self) -> KPISnapshot:
         with self._lock:
             total_mode = self._autonomous_cycles + self._manual_cycles
@@ -288,20 +245,10 @@ class VehicleKPITracker:
                     self._cross_track_sum, self._cross_track_count
                 ),
                 route_cross_track_error_max_m=self._cross_track_max,
-                heading_error_rad=self._heading_latest,
-                heading_error_abs_mean_rad=self._mean(
-                    self._heading_abs_sum, self._heading_count
-                ),
-                heading_error_abs_max_rad=self._heading_abs_max,
                 sensor_health_score=self._sensor_health_latest,
                 sensor_availability_ratio=(
                     self._sensor_available_sum / self._sensor_total_sum
                     if self._sensor_total_sum > 0
-                    else None
-                ),
-                gnss_availability_ratio=(
-                    self._gnss_available / self._gnss_samples
-                    if self._gnss_samples > 0
                     else None
                 ),
                 intervention_count=self._intervention_count,
